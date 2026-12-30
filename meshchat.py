@@ -5738,6 +5738,64 @@ class ReticulumMeshChat:
 
         return restored
 
+    # LCS: open links that run through this AutoInterface, with the peer each one
+    # uses.
+    #
+    # A link is tied to one interface object for life (Link.attached_interface),
+    # and Transport.outbound skips every other interface when sending on it. A
+    # reload replaces those objects, so each open link is left pointing at one
+    # that no longer exists: it still says ACTIVE, nothing sent on it goes
+    # anywhere, and it only closes when its keepalive runs out -- seconds on a
+    # LAN, up to twelve minutes for a slow peer. Until then messages keep
+    # choosing the dead link over a working path.
+    def snapshot_links_for_interface(self, parent) -> list:
+
+        found = []
+
+        try:
+            with RNS.Transport.active_links_lock:
+                links = list(RNS.Transport.active_links)
+            for link in links:
+                interface = getattr(link, "attached_interface", None)
+                if interface is None or getattr(interface, "parent_interface", None) is not parent:
+                    continue
+                found.append((link, self.autointerface_peer_key(interface)))
+        except Exception as e:
+            print("could not list links for \"{}\": {}".format(getattr(parent, "name", "?"), e))
+
+        return found
+
+    # LCS: close those links after the reload, over the rebuilt interface.
+    #
+    # Moving the link across first is what lets the close reach the far end, so
+    # both sides drop it at once instead of the other one waiting for its own
+    # keepalive. LXMF opens a new link the next time it needs one.
+    def close_links_after_reload(self, parent_name: str, links: list) -> int:
+
+        if not links:
+            return 0
+
+        parent = self.find_autointerface_by_name(parent_name)
+        peers = self.spawned_peer_interfaces(parent) if parent is not None else {}
+        closed = 0
+
+        for link, key in links:
+            try:
+                if link.status == RNS.Link.CLOSED:
+                    continue
+                if key in peers:
+                    link.attached_interface = peers[key]
+                link.teardown()
+                closed += 1
+            except Exception as e:
+                print("could not close a link after reloading \"{}\": {}".format(parent_name, e))
+
+        if closed:
+            print("Closed {} link(s) left over from before the reload of AutoInterface \"{}\"".format(
+                closed, parent_name))
+
+        return closed
+
     def find_autointerface_by_name(self, name: str):
 
         for autointerface in self.find_autointerfaces():
@@ -5770,6 +5828,7 @@ class ReticulumMeshChat:
         # on disk behind a reload to recover them from.
         parent = self.find_autointerface_by_name(name)
         snapshot = self.snapshot_paths_for_interface(parent) if parent is not None else {}
+        links = self.snapshot_links_for_interface(parent) if parent is not None else []
 
         # The path table is deliberately wrong from here until the restore
         # finishes, so keep it out of the saved copy.
@@ -5781,6 +5840,7 @@ class ReticulumMeshChat:
             if result:
                 print("AutoInterface \"{}\" reloaded".format(name))
                 await self.restore_paths_after_reload(name, snapshot)
+                self.close_links_after_reload(name, links)
 
                 # Every node that was peered with the old interface lost its
                 # route to us at the same moment we lost ours to them, and a

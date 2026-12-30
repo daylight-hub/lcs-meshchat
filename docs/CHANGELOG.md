@@ -3,6 +3,14 @@
 Version history for LCS MeshChat. The release workflow reads the
 section matching the version being built and uses it as the release body.
 
+### What's new in v2.1.3
+
+- **Messages no longer stall after a network change.** When MeshChat reloads its
+  local network connection, it already kept its routes, but links that were open
+  at the time stayed marked active with nothing behind them. Messages sent over
+  one failed until it timed out. Those links are now closed as soon as the reload
+  finishes, on both ends, and a new one opens the next time it is needed.
+
 ### What's new in v2.1.2
 
 - **Verify your download.** Every installer and the Docker image now carry a
