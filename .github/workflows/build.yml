@@ -164,7 +164,7 @@ jobs:
         run: npm install
       - name: Fetch and verify Tor
         run: |
-          brew install gnupg
+          gpg --version >/dev/null 2>&1 || brew install gnupg
           python tools/tor/fetch_tor.py
       - name: Build Electron App (with DMG-eject retry)
         run: |
